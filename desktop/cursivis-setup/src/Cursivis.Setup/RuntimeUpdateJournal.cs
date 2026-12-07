@@ -57,9 +57,9 @@ internal sealed record RuntimeUpdateJournal(string[] PreviousDirectories, byte[]
             }
             if (Directory.Exists(installed))
             {
-                Directory.Move(installed, backup);
+                MoveDirectory(installed, backup);
             }
-            Directory.Move(staged, installed);
+            MoveDirectory(staged, installed);
         }
     }
 
@@ -77,7 +77,7 @@ internal sealed record RuntimeUpdateJournal(string[] PreviousDirectories, byte[]
             if (Directory.Exists(backup))
             {
                 deleteDirectory(installed);
-                Directory.Move(backup, installed);
+                MoveDirectory(backup, installed);
             }
             else if (!PreviousDirectories.Contains(name, StringComparer.Ordinal))
             {
@@ -91,6 +91,27 @@ internal sealed record RuntimeUpdateJournal(string[] PreviousDirectories, byte[]
 
     internal static void MarkActivated(string backupRoot) =>
         WriteAtomically(Path.Combine(backupRoot, ActivatedFileName), []);
+
+    private static void MoveDirectory(string source, string destination)
+    {
+        // Windows scanners and recently stopped processes can briefly retain a handle.
+        // Never delete the original or change ACLs to force a move.
+        for (var attempt = 0; ; attempt++)
+        {
+            RejectReparsePoint(source);
+            RejectReparsePoint(destination);
+            try
+            {
+                Directory.Move(source, destination);
+                return;
+            }
+            catch (Exception error) when (attempt < 5 && (error is IOException or UnauthorizedAccessException)
+                                           && (error.HResult & 0xffff) is 5 or 32 or 33)
+            {
+                Thread.Sleep(125 << attempt);
+            }
+        }
+    }
 
     private static void WriteAtomically(string path, byte[] bytes)
     {

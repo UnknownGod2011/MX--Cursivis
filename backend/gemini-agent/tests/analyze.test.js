@@ -736,6 +736,58 @@ test("disconnecting a desktop request cancels the active intent routing", { time
   }
 });
 
+test("Settings Test waits for Gemini recovery rather than abandoning its retry budget", async (t) => {
+  const realTimer = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", (fn, ms, ...args) => realTimer(fn, ms === 45000 ? 1 : ms, ...args));
+  const app = createApp({ createTestProvider: () => ({
+    generateText: async ({ signal }) => {
+      assert.ok(signal instanceof AbortSignal);
+      await new Promise(resolve => realTimer(resolve, 25));
+      return { text: "recovered", model: "fixture" };
+    }
+  }) });
+  const response = await request(app).post("/runtime/ai-provider/test").send({ provider: "gemini" });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.preview, "recovered");
+});
+
+test("Settings Test retains the response contract for provider overload and deadline", async () => {
+  for (const [failure, status] of [[new Error("503 UNAVAILABLE"), 503], [new GeminiRequestStopped("deadline"), 504]]) {
+    const app = createApp({ createTestProvider: () => ({ generateText: async () => { throw failure; } }) });
+    const response = await request(app).post("/runtime/ai-provider/test").send({ provider: "gemini" });
+    assert.equal(response.status, status);
+    assert.equal(response.body.ok, false);
+    assert.equal(response.body.provider, "gemini");
+    assert.doesNotMatch(response.body.error, /invalid key|revoked|expired/i);
+  }
+});
+
+test("leaving Settings Test cancels Gemini generation", { timeout: 5000 }, async () => {
+  const started = Promise.withResolvers();
+  const ended = Promise.withResolvers();
+  const app = createApp({ createTestProvider: () => ({ generateText: async ({ signal }) => {
+    started.resolve(signal);
+    if (!signal) return { text: "unexpected", model: "fixture" };
+    await once(signal, "abort");
+    ended.resolve();
+    throw new GeminiRequestStopped("cancelled");
+  } }) });
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const client = http.request({ host: "127.0.0.1", port: server.address().port,
+    path: "/runtime/ai-provider/test", method: "POST", headers: { "content-type": "application/json" } });
+  client.on("error", () => {});
+  try {
+    client.end(JSON.stringify({ provider: "gemini" }));
+    assert.ok(await started.promise instanceof AbortSignal);
+    client.destroy();
+    await ended.promise;
+  } finally {
+    client.destroy();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
 test("returns a setup-focused 401 without exposing provider details when all keys are invalid", async () => {
   const invalidKeyRouter = async () => {
     throw new Error("401 UNAUTHENTICATED: API_KEY_INVALID secret provider detail");

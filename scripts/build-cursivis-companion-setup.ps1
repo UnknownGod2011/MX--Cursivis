@@ -1,6 +1,6 @@
 param(
     [ValidatePattern('^\d+_\d+_\d+$')]
-    [string]$Version = "1_5_4",
+    [string]$Version = "1_5_5",
     [string]$RuntimeUrl,
     [switch]$AllowLocalRuntimeUrl
 )

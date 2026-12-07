@@ -119,7 +119,7 @@ public partial class App : Application
                 _extensionAutomationClient,
                 () => Dispatcher.Invoke(ShowSettingsWindow));
             _liveModeCoordinator.StatusChanged += LiveModeCoordinatorOnStatusChanged;
-            _liveModeOverlayWindow = new LiveModeOverlayWindow();
+            _liveModeOverlayWindow = new LiveModeOverlayWindow(_liveModeCoordinator.VisibleApproval, _liveModeCoordinator.ChooseInOverlayAsync);
 
             _triggerController = new TriggerController(
                 _cursorTracker,

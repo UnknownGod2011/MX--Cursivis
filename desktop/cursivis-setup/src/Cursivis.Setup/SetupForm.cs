@@ -14,10 +14,10 @@ using System.Text.Json;
 
 public sealed class SetupForm : Form
 {
-    private const string DisplayVersion = "1.5.4";
-    private const string PackageVersion = "1_5_4";
+    private const string DisplayVersion = "1.5.5";
+    private const string PackageVersion = "1_5_5";
     private const string DefaultRuntimeZipUrl =
-        "https://github.com/UnknownGod2011/MX--Cursivis/releases/download/v1.5.4/CursivisRuntime_1_5_4.zip";
+        "https://github.com/UnknownGod2011/MX--Cursivis/releases/download/v1.5.5/CursivisRuntime_1_5_5.zip";
     private static readonly string RuntimeZipUrl =
         typeof(SetupForm).Assembly
             .GetCustomAttributes<AssemblyMetadataAttribute>()
@@ -48,17 +48,20 @@ public sealed class SetupForm : Form
         "Logs",
         "setup.log");
 
+    private bool startupBlocked;
     private bool started;
     private bool installationFinished;
 
     public SetupForm()
     {
+        SuspendLayout();
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
         Text = "Cursivis Companion Setup";
         Width = 680;
         Height = 392;
         MinimumSize = new Size(580, 350);
         StartPosition = FormStartPosition.CenterScreen;
-        AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         BackColor = SystemColors.Window;
@@ -79,7 +82,7 @@ public sealed class SetupForm : Form
 
         var intro = new Label
         {
-            Text = "Thanks for installing the Cursivis Logitech plugin. This setup adds Companion, AI runtime services, Live Mode, and the startup connection used by your Logitech triggers.",
+            Text = "Setup connects your Logitech actions to Cursivis Companion.",
             AutoSize = false,
             Height = 64,
             Dock = DockStyle.Top,
@@ -129,27 +132,27 @@ public sealed class SetupForm : Form
         };
 
         detailsButton.Text = "Details";
-        detailsButton.Width = GetDetailsButtonWidth(detailsButton.Text);
-        detailsButton.Height = 38;
+        detailsButton.AutoSize = true;
+        detailsButton.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        detailsButton.MinimumSize = new Size(104, 38);
         detailsButton.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
         detailsButton.FlatStyle = FlatStyle.System;
         detailsButton.Click += (_, _) => ToggleDetails();
 
-        var buttonPanel = new Panel
+        var buttonPanel = new TableLayoutPanel
         {
             Dock = DockStyle.Bottom,
             Height = 58,
+            ColumnCount = 3,
+            RowCount = 1,
             Padding = new Padding(0, 10, 0, 0)
         };
-        buttonPanel.Controls.Add(closeButton);
-        buttonPanel.Controls.Add(detailsButton);
-        buttonPanel.Resize += (_, _) =>
-        {
-            closeButton.Left = buttonPanel.Width - closeButton.Width;
-            closeButton.Top = 10;
-            detailsButton.Left = 0;
-            detailsButton.Top = 10;
-        };
+        buttonPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        buttonPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        buttonPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        detailsButton.Margin = closeButton.Margin = Padding.Empty;
+        buttonPanel.Controls.Add(detailsButton, 0, 0);
+        buttonPanel.Controls.Add(closeButton, 2, 0);
 
         var content = new Panel
         {
@@ -165,6 +168,7 @@ public sealed class SetupForm : Form
         content.Controls.Add(title);
 
         Controls.Add(content);
+        ResumeLayout(performLayout: true);
         Shown += async (_, _) => await StartInstallOnceAsync();
         FormClosing += (_, _) => cancellation.Cancel();
 
@@ -185,7 +189,9 @@ public sealed class SetupForm : Form
             await InstallAsync(cancellation.Token);
             HideDetails();
             SetProgress(100);
-            SetStatus("Setup complete", "Cursivis is ready. Open Settings to add a Gemini API key, then start using Cursivis.");
+            SetStatus("Setup complete", startupBlocked
+                ? "Windows blocked automatic startup. Open Companion after signing in."
+                : "Open How to Use in Companion to get started.");
             Log("Done. You can close this setup window.");
         }
         catch (OperationCanceledException)
@@ -286,7 +292,7 @@ public sealed class SetupForm : Form
             }
             catch (Exception commitError)
             {
-                Log("Windows blocked the runtime replacement.");
+                LogActivationError("replacing the runtime directories", commitError);
                 if (transaction is not null)
                 {
                     await Task.Run(() => RestoreUpdate(transaction, installRoot, backupRoot), CancellationToken.None);
@@ -315,21 +321,27 @@ public sealed class SetupForm : Form
                     commitError);
             }
 
+            var activationStep = "writing the runtime profile";
             try
             {
-                SetStatus("Step 5 of 5: Connecting Logitech triggers", "Preserving settings, refreshing startup entries, and launching Companion.");
+                SetStatus("Step 5 of 5: Connecting Logitech triggers", "Preserving settings and launching Companion.");
                 var profilePath = WriteRuntimeProfile(installRoot);
                 Log("Runtime profile: " + profilePath);
+                activationStep = "starting Companion";
                 LaunchCompanion(installRoot);
+                activationStep = "starting Hotkey Host";
                 LaunchHotkeyHost(installRoot);
                 SetProgress(92);
                 SetStatus("Step 5 of 5: Verifying local services", "Checking the Companion backend and browser connections.");
+                activationStep = "authenticating local services";
                 await WaitForRuntimeServicesAsync(token);
                 Log("Companion backend and browser services are ready.");
+                activationStep = "marking the verified installation complete";
                 RuntimeUpdateJournal.MarkActivated(backupRoot);
             }
             catch (Exception activationError)
             {
+                LogActivationError(activationStep, activationError);
                 Log(previousRuntimeExisted
                     ? "Activation failed. Restoring the previous runtime."
                     : "Activation failed. Removing the incomplete runtime.");
@@ -356,7 +368,8 @@ public sealed class SetupForm : Form
             }
 
             // Never register startup entries that point to a runtime that failed activation.
-            RegisterStartup(installRoot);
+            startupBlocked = !TryRegisterStartup(installRoot);
+            if (startupBlocked) Log("Windows policy denied automatic startup registration. The verified runtime remains installed.");
             if (!await Task.Run(() => TryCleanBackup(backupRoot), CancellationToken.None))
             {
                 Log("The previous runtime backup is still in use and will be cleaned up during a later update.");
@@ -524,22 +537,14 @@ public sealed class SetupForm : Form
     {
         logBox.Visible = true;
         detailsButton.Text = "Hide Details";
-        detailsButton.Width = GetDetailsButtonWidth(detailsButton.Text);
-        Height = Math.Max(Height, 570);
+        Height = Math.Min(Screen.FromControl(this).WorkingArea.Height, Math.Max(Height, LogicalToDeviceUnits(570)));
     }
 
     private void HideDetails()
     {
         logBox.Visible = false;
         detailsButton.Text = "Details";
-        detailsButton.Width = GetDetailsButtonWidth(detailsButton.Text);
-        Height = Math.Max(MinimumSize.Height, 392);
-    }
-
-    private int GetDetailsButtonWidth(string text)
-    {
-        var textWidth = TextRenderer.MeasureText(text, detailsButton.Font).Width;
-        return Math.Max(104, textWidth + 36);
+        Height = Math.Min(Screen.FromControl(this).WorkingArea.Height, Math.Max(MinimumSize.Height, LogicalToDeviceUnits(392)));
     }
 
     private static async Task VerifySha256Async(string path, string expectedSha256, CancellationToken token)
@@ -1297,9 +1302,21 @@ public sealed class SetupForm : Form
         }
     }
 
+    private void LogActivationError(string step, Exception error)
+    {
+        var cause = error.GetBaseException();
+        Log($"Activation stopped while {step}: {cause.GetType().Name} (0x{cause.HResult:X8}).");
+    }
+
+    private bool TryRegisterStartup(string root)
+    {
+        return StartupPolicy.TryRegister(() => RegisterStartup(root));
+    }
+
     private void RegisterStartup(string root)
     {
-        using var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+        using var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run")
+            ?? throw new UnauthorizedAccessException("Windows did not allow startup registration.");
         var companionExe = Path.Combine(root, "app", "companion", "Cursivis.Companion.exe");
         var hotkeyExe = Path.Combine(root, "app", "hotkey-host", "Cursivis.HotkeyHost.exe");
 
@@ -1347,10 +1364,10 @@ public sealed class SetupForm : Form
             throw new InvalidOperationException("Companion executable was not found after install.");
         }
 
-        Process.Start(new ProcessStartInfo
+        using var child = Process.Start(new ProcessStartInfo(companionExe)
         {
-            FileName = companionExe,
-            UseShellExecute = true
+            WorkingDirectory = Path.GetDirectoryName(companionExe)!,
+            UseShellExecute = false
         });
         Log("Launched Cursivis Companion.");
     }
@@ -1364,10 +1381,11 @@ public sealed class SetupForm : Form
             return;
         }
 
-        Process.Start(new ProcessStartInfo
+        using var child = Process.Start(new ProcessStartInfo(hotkeyExe)
         {
-            FileName = hotkeyExe,
-            UseShellExecute = true,
+            WorkingDirectory = Path.GetDirectoryName(hotkeyExe)!,
+            UseShellExecute = false,
+            CreateNoWindow = true,
             WindowStyle = ProcessWindowStyle.Hidden
         });
         Log("Launched Cursivis hotkey host.");

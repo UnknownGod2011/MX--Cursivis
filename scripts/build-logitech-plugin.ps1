@@ -2,7 +2,7 @@ param(
     [ValidateSet("Debug", "Release")]
     [string]$Configuration = "Release",
     [ValidatePattern('^\d+_\d+_\d+$')]
-    [string]$Version = "1_5_4",
+    [string]$Version = "1_5_5",
     [switch]$SkipBuild,
     [switch]$InstallPackage,
     [switch]$CandidateOnly,

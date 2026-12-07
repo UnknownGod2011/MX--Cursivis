@@ -5,7 +5,7 @@ namespace Loupedeck.CursivisPlugin
     using System;
     using System.Diagnostics;
     using System.IO;
-    using System.Text.Json;
+    using Cursivis.Security;
 
     internal enum CompanionAvailability
     {
@@ -65,22 +65,9 @@ namespace Loupedeck.CursivisPlugin
                 return true;
             }
 
-            try
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = snapshot.ExecutablePath,
-                    Arguments = "--background",
-                    UseShellExecute = true,
-                    WindowStyle = ProcessWindowStyle.Hidden,
-                });
-                Invalidate();
-                return true;
-            }
-            catch
-            {
-                return false;
-            }
+            if (!InstalledRuntime.TryStartCompanion()) return false;
+            Invalidate();
+            return true;
         }
 
         public static Boolean OpenDownloadPage()
@@ -144,29 +131,12 @@ namespace Loupedeck.CursivisPlugin
 
         private static CompanionRuntimeSnapshot ReadSnapshot()
         {
-            var profilePath = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Cursivis",
-                "runtime-profile.json");
-
-            if (!File.Exists(profilePath))
-            {
+            var executablePath = InstalledRuntime.Find(InstalledRuntime.Companion);
+            if (executablePath is null)
                 return new CompanionRuntimeSnapshot(CompanionAvailability.NotInstalled, null);
-            }
 
             try
             {
-                using var document = JsonDocument.Parse(File.ReadAllText(profilePath));
-                if (!document.RootElement.TryGetProperty("companionExecutable", out var executableElement))
-                {
-                    return new CompanionRuntimeSnapshot(CompanionAvailability.NotInstalled, null);
-                }
-
-                var executablePath = executableElement.GetString();
-                if (String.IsNullOrWhiteSpace(executablePath) || !File.Exists(executablePath))
-                {
-                    return new CompanionRuntimeSnapshot(CompanionAvailability.NotInstalled, null);
-                }
 
                 var isRunning = Process.GetProcessesByName("Cursivis.Companion")
                     .Any(process =>

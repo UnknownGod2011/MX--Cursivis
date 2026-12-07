@@ -28,7 +28,7 @@ Local LLM mode may use third-party local runtimes such as Ollama and third-party
 
 ## Live Mode
 
-Cursivis Live Mode streams microphone audio to Google's Gemini Live API while the user has an active session. It may propose or perform supported actions on the user's computer. Auto Execute is the default for routine actions; users can enable Require Confirmation in Settings. Explicit one-shot screen/camera actions are visibly reported, and irreversible system actions require confirmation. Users remain responsible for requested actions and can stop Live Mode at any time.
+Cursivis Live Mode streams microphone audio to Google's Gemini Live API while the user has an active session. It may propose or perform supported actions on the user's computer. Require Confirmation is the default; users can opt in to Auto Execute for routine actions in Settings. One-shot screen/camera actions are visibly reported, and irreversible system actions require confirmation. Users remain responsible for requested actions and can stop Live Mode at any time.
 
 Live Mode is intended for user-directed productivity. It does not guarantee successful control of every application or website, and it must not be used to bypass access controls or perform unauthorized actions.
 

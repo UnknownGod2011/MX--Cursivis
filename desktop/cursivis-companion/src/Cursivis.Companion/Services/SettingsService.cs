@@ -12,9 +12,11 @@ public sealed class SettingsService
     private readonly string _settingsDir;
     private readonly string _settingsPath;
 
-    public SettingsService()
+    public SettingsService() : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cursivis")) { }
+
+    internal SettingsService(string settingsDir)
     {
-        _settingsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cursivis");
+        _settingsDir = settingsDir;
         _settingsPath = Path.Combine(_settingsDir, SettingsFileName);
     }
 
@@ -58,7 +60,8 @@ public sealed class SettingsService
             ? DefaultGoTriggerShortcut
             : settings.GoTriggerShortcut.Trim();
 
-        return new CompanionSettings(mode, showOrbDuringWorkflow, takeActionPreference, themeMode, talkTriggerInputMode, playHapticSound, goTriggerShortcut);
+        // An existing profile without this field is an upgrade, not a first-time installation.
+        return new CompanionSettings(mode, showOrbDuringWorkflow, takeActionPreference, themeMode, talkTriggerInputMode, playHapticSound, goTriggerShortcut, settings.ShowSetupGuide ?? false);
     }
 
     private static CompanionSettings DefaultSettings() =>
@@ -138,6 +141,7 @@ public sealed class SettingsService
                 ThemeMode = settings.ThemeMode.ToString(),
                 TalkTriggerInputMode = settings.TalkTriggerInputMode.ToString(),
                 PlayHapticSound = settings.PlayHapticSound,
+                ShowSetupGuide = settings.ShowSetupGuide,
                 GoTriggerShortcut = string.IsNullOrWhiteSpace(settings.GoTriggerShortcut)
                     ? DefaultGoTriggerShortcut
                     : settings.GoTriggerShortcut.Trim()
@@ -148,6 +152,7 @@ public sealed class SettingsService
 
     private sealed class SettingsData
     {
+        public bool? ShowSetupGuide { get; set; }
         public string Mode { get; set; } = InteractionMode.Smart.ToString();
 
         public bool? ShowOrbDuringWorkflow { get; set; }

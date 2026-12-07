@@ -34,11 +34,11 @@ Live Mode shares:
 
 ## Permission Model
 
-The default is `AutoExecute`.
+The default is `AlwaysAsk` (Require Confirmation). Upgrading an older implicit Auto Execute default does not count as consent.
 
-- Read-only context tools can run without confirmation.
-- Routine actions run immediately in `AutoExecute` mode.
-- Users can switch to `AlwaysAsk` (`Require Confirmation`) from Settings.
+- In the default mode, reading the clipboard, selection, browser or screen requires permission.
+- Users can deliberately enable Auto Execute under Settings > Live Mode > Action confirmations. After reading context, follow-up actions still ask.
+- Say the complete phrase "confirm action" or select Confirm on the overlay. Partial transcripts and the assistant's reply cannot approve; Cancel drops the request.
 - One-shot camera, screenshot, and screen-guidance tools require an explicit user request and visibly report their activity.
 - Shutdown, restart, sleep, lock-screen, and Wi-Fi disable requests require a fresh confirmation.
 - Closing the current virtual desktop requires a fresh confirmation.
@@ -75,7 +75,7 @@ The preference is stored locally and survives restarts, updates, and installer r
 
 1. Install the Cursivis plugin and Companion runtime.
 2. Open Cursivis Settings and add a Gemini API key.
-3. Keep `Auto Execute (Recommended)` selected, or choose `Require Confirmation` to test approval prompts.
+3. Verify Require Confirmation is selected. Test Auto Execute separately by explicitly choosing it in Settings.
 4. Assign `Cursivis Live Mode` to Actions Ring.
 5. Press it once and ask a normal question.
 6. Ask Cursivis to open Notepad. In Require Confirmation mode, confirm when prompted.

@@ -28,12 +28,16 @@ public sealed class LiveModeOverlayWindow : Window, IDisposable
     private readonly TextBlock _detailText;
     private readonly Ellipse _outerOrb;
     private readonly Ellipse _innerOrb;
+    private readonly Func<(string Id, string Description)?> _approval;
+    private readonly StackPanel _approvalButtons;
+    private string? _displayedId;
     private LiveModeVoicePhase _lastPhase = LiveModeVoicePhase.Idle;
     private double _lastLevelDb = -96;
     private bool _disposed;
 
-    public LiveModeOverlayWindow()
+    internal LiveModeOverlayWindow(Func<(string Id, string Description)?> approval, Func<string, bool, Task> choose)
     {
+        _approval = approval;
         Width = ReferenceWidth;
         Height = ReferenceHeight;
         MinWidth = ReferenceWidth;
@@ -118,6 +122,24 @@ public sealed class LiveModeOverlayWindow : Window, IDisposable
         layout.Children.Add(orbCanvas);
         layout.Children.Add(_statusText);
         layout.Children.Add(_detailText);
+        _approvalButtons = new StackPanel { Orientation = Orientation.Horizontal, Visibility = Visibility.Collapsed };
+        foreach (var allow in new[] { true, false })
+        {
+            var button = new Button { Content = allow ? "Confirm" : "Cancel", Focusable = false,
+                Padding = new Thickness(7, 2, 7, 2), Margin = new Thickness(2, 0, 0, 0) };
+            string? pressedId = null;
+            button.PreviewMouseLeftButtonDown += (_, _) => pressedId = _displayedId;
+            button.Click += async (_, _) =>
+            {
+                var id = pressedId ?? _displayedId;
+                pressedId = null;
+                if (id != null && id == _displayedId) await choose(id, allow);
+            };
+            _approvalButtons.Children.Add(button);
+        }
+        Canvas.SetRight(_approvalButtons, 10);
+        Canvas.SetTop(_approvalButtons, 27);
+        layout.Children.Add(_approvalButtons);
         root.Child = layout;
         Content = new Viewbox
         {
@@ -180,8 +202,13 @@ public sealed class LiveModeOverlayWindow : Window, IDisposable
             LiveModeLog.Info($"boundary=overlay.visible phase={phase}");
         }
 
-        _statusText.Text = LiveModeState.Title;
-        _detailText.Text = BuildDetail(phase, LiveModeState.Detail);
+        var approval = _approval();
+        _displayedId = approval?.Id;
+        _approvalButtons.Visibility = approval.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        _statusText.Width = _detailText.Width = approval.HasValue ? 239 : 382;
+        _statusText.Text = approval.HasValue ? "Confirm this action?" : LiveModeState.Title;
+        _detailText.Text = approval?.Description ?? BuildDetail(phase, LiveModeState.Detail);
+        _detailText.ToolTip = approval?.Description;
         _outerOrb.Fill = PhaseBrush(phase);
 
         if (phase == LiveModeVoicePhase.Listening)

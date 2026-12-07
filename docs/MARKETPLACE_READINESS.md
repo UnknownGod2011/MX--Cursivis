@@ -159,7 +159,7 @@ Current runtime installer verification:
 - Companion executable, backend source, browser action agent dependencies, backend dependencies, portable Node.js, packaged `.lplug4`, and runtime profile creation were all present after install.
 - Production npm install reported `0` vulnerabilities for both Node services.
 - The runtime zip does not include a private runtime profile, private API keys, or local model weights.
-- Live Mode reads the existing DPAPI-protected Gemini API-key pool. Clean installs default to Auto Execute for routine actions; users can switch to Require Confirmation, and privacy-sensitive or irreversible actions still require approval.
+- Live Mode reads the existing DPAPI-protected Gemini API-key pool. Clean installs require confirmation; users can choose Auto Execute for trusted routines. Sensitive system actions still ask.
 - The public setup executable downloads the versioned runtime from GitHub Releases and verifies its pinned SHA-256 before extraction.
 
 ## MX Gesture Button Shortcut

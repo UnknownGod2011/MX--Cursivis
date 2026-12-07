@@ -7,4 +7,5 @@ public readonly record struct CompanionSettings(
     CompanionThemeMode ThemeMode,
     TalkTriggerInputMode TalkTriggerInputMode,
     bool PlayHapticSound,
-    string GoTriggerShortcut);
+    string GoTriggerShortcut,
+    bool ShowSetupGuide = true);

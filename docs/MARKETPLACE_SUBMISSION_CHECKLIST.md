@@ -19,7 +19,7 @@ Use this checklist immediately before uploading Cursivis to Logitech Marketplace
 - Runtime package contains the Chromium extension files; current-tab automation is documented as an optional browser approval step.
 - Cursivis Live Mode starts and stops from the plugin action without a second process or startup entry.
 - Live Mode uses the existing DPAPI-protected Gemini API-key pool.
-- Clean installs default Live Mode to Auto Execute for routine actions. Require Confirmation remains available, and privacy-sensitive or irreversible actions still require approval.
+- Verify Require Confirmation on a fresh or legacy profile. Auto Execute is a deliberate choice for routine actions, not the default.
 - Backend tests passed.
 - Release build passed with 0 warnings and 0 errors.
 - Production npm install reported 0 vulnerabilities for backend and browser action agent.

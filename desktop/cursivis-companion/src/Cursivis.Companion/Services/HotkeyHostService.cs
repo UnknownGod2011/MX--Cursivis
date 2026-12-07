@@ -1,4 +1,4 @@
-using Cursivis.Companion.Models;
+using Cursivis.Security;
 using System.Diagnostics;
 using System.IO;
 
@@ -6,7 +6,6 @@ namespace Cursivis.Companion.Services;
 
 public sealed class HotkeyHostService
 {
-    private readonly RuntimeLaunchProfileService _runtimeLaunchProfileService = new();
 
     public async Task EnsureRunningAsync()
     {
@@ -37,7 +36,8 @@ public sealed class HotkeyHostService
         Process.Start(new ProcessStartInfo
         {
             FileName = executablePath,
-            UseShellExecute = true,
+            UseShellExecute = false,
+            WorkingDirectory = Path.GetDirectoryName(executablePath)!,
             WindowStyle = ProcessWindowStyle.Hidden
         });
     }
@@ -45,6 +45,7 @@ public sealed class HotkeyHostService
     public async Task RestartAsync()
     {
         var executablePath = await TryResolveExecutablePathAsync();
+        if (executablePath is null) return;
         var existingProcesses = Process.GetProcessesByName("Cursivis.HotkeyHost");
         foreach (var process in existingProcesses)
         {
@@ -68,54 +69,6 @@ public sealed class HotkeyHostService
         await EnsureRunningAsync();
     }
 
-    public async Task<string?> TryResolveExecutablePathAsync()
-    {
-        var profile = await _runtimeLaunchProfileService.TryLoadAsync();
-        if (!string.IsNullOrWhiteSpace(profile?.HotkeyHostExecutable) &&
-            File.Exists(profile.HotkeyHostExecutable))
-        {
-            return profile.HotkeyHostExecutable;
-        }
-
-        if (!string.IsNullOrWhiteSpace(profile?.CompanionProject) &&
-            File.Exists(profile.CompanionProject))
-        {
-            var companionProjectDir = Path.GetDirectoryName(profile.CompanionProject);
-            if (!string.IsNullOrWhiteSpace(companionProjectDir))
-            {
-                var candidate = Path.GetFullPath(Path.Combine(
-                    companionProjectDir,
-                    "..", "..", "..",
-                    "cursivis-hotkey-host", "src", "Cursivis.HotkeyHost", "bin", "Debug", "net8.0-windows", "Cursivis.HotkeyHost.exe"));
-                if (File.Exists(candidate))
-                {
-                    return candidate;
-                }
-            }
-        }
-
-        var companionExecutable = profile?.CompanionExecutable;
-        if (!string.IsNullOrWhiteSpace(companionExecutable))
-        {
-            var companionDir = Path.GetDirectoryName(companionExecutable);
-            if (!string.IsNullOrWhiteSpace(companionDir))
-            {
-                var candidate = Path.GetFullPath(Path.Combine(
-                    companionDir,
-                    "..", "..", "..", "..", "..", "..",
-                    "cursivis-hotkey-host", "src", "Cursivis.HotkeyHost", "bin", "Debug", "net8.0-windows", "Cursivis.HotkeyHost.exe"));
-                if (File.Exists(candidate))
-                {
-                    return candidate;
-                }
-            }
-        }
-
-        var currentBaseDir = AppContext.BaseDirectory;
-        var fallbackCandidate = Path.GetFullPath(Path.Combine(
-            currentBaseDir,
-            "..", "..", "..", "..", "..", "..",
-            "cursivis-hotkey-host", "src", "Cursivis.HotkeyHost", "bin", "Debug", "net8.0-windows", "Cursivis.HotkeyHost.exe"));
-        return File.Exists(fallbackCandidate) ? fallbackCandidate : null;
-    }
+    public Task<string?> TryResolveExecutablePathAsync() =>
+        Task.FromResult(InstalledRuntime.Find(InstalledRuntime.HotkeyHost));
 }

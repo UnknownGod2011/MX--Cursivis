@@ -1,6 +1,6 @@
 param(
     [ValidatePattern('^\d+_\d+_\d+$')]
-    [string]$Version = "1_5_4",
+    [string]$Version = "1_5_5",
     [string]$NodeVersion = "v22.23.5",
     [string]$NodeSourceDirectory = "",
     [switch]$SkipDotnetPublish,
@@ -358,7 +358,7 @@ This self-contained runtime includes a private portable Node.js runtime and veri
 Setup never needs Node.js, npm, Visual Studio, or developer tools already installed on this PC.
 This runtime package does not include any private API keys or local model weights.
 Local LLM setup downloads models only after the user chooses that option.
-Live Mode uses the user's saved Gemini API key pool. Routine actions use Auto Execute by default; Require Confirmation remains available in Settings.
+Live Mode uses the user's saved Gemini API key pool. Require Confirmation is the default. For trusted routines, choose Settings > Live Mode > Action confirmations > Auto Execute.
 Advanced control of an already-open Chromium tab uses the included browser extension.
 Chromium requires the user to approve that extension; basic Cursivis and managed-browser workflows do not require it.
 Privacy policy, EULA, and Marketplace submission notes are included in the docs folder.

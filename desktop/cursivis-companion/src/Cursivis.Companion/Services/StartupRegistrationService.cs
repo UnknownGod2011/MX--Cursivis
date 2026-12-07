@@ -1,4 +1,5 @@
 using Microsoft.Win32;
+using Cursivis.Security;
 using System.IO;
 
 namespace Cursivis.Companion.Services;
@@ -9,27 +10,19 @@ public sealed class StartupRegistrationService
     private const string ValueName = "CursivisHotkeyHost";
     private readonly HotkeyHostService _hotkeyHostService = new();
 
-    public async Task EnsureRegisteredAsync()
+    public async Task<bool> EnsureRegisteredAsync()
     {
         var launchCommand = await BuildLaunchCommandAsync();
-        if (string.IsNullOrWhiteSpace(launchCommand))
-        {
-            return;
-        }
+        if (string.IsNullOrWhiteSpace(launchCommand)) return false;
 
-        using var key = Registry.CurrentUser.CreateSubKey(RunKeyPath, writable: true);
-        if (key is null)
+        return StartupPolicy.TryRegister(() =>
         {
-            return;
-        }
-
-        var currentValue = key.GetValue(ValueName) as string;
-        if (string.Equals(currentValue, launchCommand, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        key.SetValue(ValueName, launchCommand, RegistryValueKind.String);
+            using var read = Registry.CurrentUser.OpenSubKey(RunKeyPath);
+            if (string.Equals(read?.GetValue(ValueName) as string, launchCommand, StringComparison.Ordinal)) return;
+            using var key = Registry.CurrentUser.CreateSubKey(RunKeyPath, writable: true)
+                ?? throw new UnauthorizedAccessException("Startup registration is not writable.");
+            key.SetValue(ValueName, launchCommand, RegistryValueKind.String);
+        });
     }
 
     private async Task<string?> BuildLaunchCommandAsync()

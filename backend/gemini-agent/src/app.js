@@ -70,13 +70,14 @@ function requestLifetime(res) {
   return controller.signal;
 }
 
-function sendClassifiedProviderError(res, serviceName, failure, operation) {
+function sendClassifiedProviderError(res, serviceName, failure, operation, responseFields) {
   if (res.destroyed) {
     return res;
   }
   if (failure instanceof GeminiRequestStopped) {
     const cancelled = failure.code === "CURSIVIS_GEMINI_CANCELLED";
     return res.status(cancelled ? 408 : 504).json({
+      ...responseFields,
       error: cancelled ? `${operation} was cancelled.` : `${operation} took too long. Please try again.`,
       timestampUtc: new Date().toISOString()
     });
@@ -87,6 +88,7 @@ function sendClassifiedProviderError(res, serviceName, failure, operation) {
 
   if (category === "auth") {
     return res.status(401).json({
+      ...responseFields,
       error: `${serviceName} could not authenticate any saved API key.`,
       details: "Open Cursivis Settings and replace invalid, revoked, blocked, or unauthorized API keys.",
       timestampUtc
@@ -95,6 +97,7 @@ function sendClassifiedProviderError(res, serviceName, failure, operation) {
 
   if (category === "quota") {
     return res.status(429).json({
+      ...responseFields,
       error: `${serviceName} quota/rate limit exceeded after trying the available key pool.`,
       details: `${operation} can continue after the provider cooldown.`,
       retryAfterSec: extractRetryAfterSeconds(details),
@@ -104,6 +107,7 @@ function sendClassifiedProviderError(res, serviceName, failure, operation) {
 
   if (category === "transient") {
     return res.status(503).json({
+      ...responseFields,
       error: `${serviceName} is temporarily unavailable. Cursivis retried automatically; please try again in a moment.`,
       details: `${operation} did not recover after retrying available models and API keys.`,
       retryAfterSec: extractRetryAfterSeconds(details),
@@ -113,6 +117,7 @@ function sendClassifiedProviderError(res, serviceName, failure, operation) {
 
   if (category === "transport_security") {
     return res.status(503).json({
+      ...responseFields,
       error: `${serviceName} could not establish a secure network connection.`,
       details: "Check the internet connection, VPN, proxy, or security software, then try again.",
       retryAfterSec: 30,
@@ -122,6 +127,7 @@ function sendClassifiedProviderError(res, serviceName, failure, operation) {
 
   if (category === "model") {
     return res.status(503).json({
+      ...responseFields,
       error: `${serviceName} could not reach a supported Gemini model.`,
       details: `${operation} exhausted the configured model fallback chain.`,
       retryAfterSec: 30,
@@ -131,6 +137,7 @@ function sendClassifiedProviderError(res, serviceName, failure, operation) {
 
   if (category === "malformed") {
     return res.status(502).json({
+      ...responseFields,
       error: `${serviceName} rejected the generated provider request.`,
       details: `${operation} could not be completed. No API key or stack trace was exposed.`,
       timestampUtc
@@ -564,7 +571,7 @@ function normalizeBaseUrlForRuntime(value) {
   return String(value || "").trim().replace(/\/+$/, "");
 }
 
-export function createApp({ aiProvider, textGenerator, intentRouter, optionGenerator, browserActionPlanner, localMiddleware } = {}) {
+export function createApp({ aiProvider, textGenerator, intentRouter, optionGenerator, browserActionPlanner, localMiddleware, createTestProvider = createAiProviderFromEnv } = {}) {
   const app = express();
   const { validateRequest, validateResponse } = createSchemaValidators();
   let provider = aiProvider ?? createAiProviderFromEnv();
@@ -726,21 +733,21 @@ export function createApp({ aiProvider, textGenerator, intentRouter, optionGener
         }
       }
 
-      const testProvider = createAiProviderFromEnv(testEnv);
+      const testProvider = createTestProvider(testEnv);
       const startedAt = Date.now();
       const providerTestTimeoutMs = providerId === "local_ollama"
         ? Number(process.env.CURSIVIS_LOCAL_TEST_TIMEOUT_MS || 240000)
         : 45000;
-      const generated = await withTimeout(
-        testProvider.generateText({
-          prompt: "Reply with exactly: Cursivis local setup ready.",
-          action: "provider_test",
-          selectionType: "provider_test",
-          config: { temperature: 0, numPredict: 24 }
-        }),
-        providerTestTimeoutMs,
-        null
-      );
+      const generation = testProvider.generateText({
+        prompt: "Reply with exactly: Cursivis local setup ready.",
+        action: "provider_test",
+        selectionType: "provider_test",
+        config: { temperature: 0, numPredict: 24 },
+        ...(providerId === "gemini" ? { signal: requestLifetime(res) } : {})
+      });
+      // Gemini already bounds all attempts, keys and models with one operation deadline.
+      const generated = providerId === "gemini" ? await generation
+        : await withTimeout(generation, providerTestTimeoutMs, null);
 
       if (!generated) {
         return res.status(504).json({
@@ -759,6 +766,8 @@ export function createApp({ aiProvider, textGenerator, intentRouter, optionGener
         preview: generated.text.slice(0, 160)
       });
     } catch (error) {
+      if (providerId === "gemini" &&
+          sendClassifiedProviderError(res, "Gemini", error, "Connection test", { ok: false, provider: providerId })) return;
       return res.status(500).json({
         ok: false,
         provider: providerId,

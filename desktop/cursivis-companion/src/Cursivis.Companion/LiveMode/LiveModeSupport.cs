@@ -49,7 +49,8 @@ public sealed class LiveModeSettings
     public string AssistantName { get; set; } = "Cursivis";
     public LiveModeAssistantTone AssistantTone { get; set; } = LiveModeAssistantTone.Balanced;
     public string GeminiVoice { get; set; } = "Kore";
-    public LiveModePermissionMode LiveModePermissionMode { get; set; } = LiveModePermissionMode.AutoExecute;
+    public LiveModePermissionMode LiveModePermissionMode { get; set; } = LiveModePermissionMode.AlwaysAsk;
+    public bool AutoExecuteOptedIn { get; set; }
     public string PreferredBrowser { get; set; } = string.Empty;
     public List<LiveModeWorkflowSettings> LiveModeWorkflows { get; set; } = [];
 }
@@ -98,6 +99,12 @@ public sealed class LiveModeSettingsService
             Current = new LiveModeSettings();
         }
 
+        // Older versions saved AutoExecute even when the user never made a choice.
+        if (!Current.AutoExecuteOptedIn || Current.LiveModePermissionMode != LiveModePermissionMode.AutoExecute)
+        {
+            Current.LiveModePermissionMode = LiveModePermissionMode.AlwaysAsk;
+            Current.AutoExecuteOptedIn = false;
+        }
         Current.LiveModeWorkflows ??= [];
         Current.Hotkey = SanitizeHotkey(Current.Hotkey, "Ctrl+Alt+Q");
         Current.CancelHotkey = SanitizeHotkey(Current.CancelHotkey, "Ctrl+Alt+X");
@@ -125,7 +132,8 @@ public sealed class LiveModeSettingsService
 
     public void SavePermissionMode(LiveModePermissionMode value)
     {
-        Current.LiveModePermissionMode = value;
+        Current.AutoExecuteOptedIn = value == LiveModePermissionMode.AutoExecute;
+        Current.LiveModePermissionMode = Current.AutoExecuteOptedIn ? value : LiveModePermissionMode.AlwaysAsk;
         Save();
     }
 

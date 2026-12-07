@@ -27,7 +27,7 @@
                                   Color="#66000000"
                                   Opacity="0.34" />
             </Border.Effect>
-            <TabControl Style="{StaticResource SettingsTabControlStyle}">
+            <TabControl x:Name="SettingsTabs" SelectionChanged="SettingsTabs_OnSelectionChanged" Style="{StaticResource SettingsTabControlStyle}">
                 <TabItem Header="Settings"
                          Style="{StaticResource SettingsTabItemStyle}">
             <ScrollViewer x:Name="SettingsScrollViewer"
@@ -844,6 +844,8 @@
                                    FontSize="11.5"
                                    TextWrapping="Wrap"
                                    Text="Talk naturally to Cursivis to open apps, control windows and browser tabs, work with selected text, create drafts, and run permission-aware Windows actions. Live Mode uses the saved Gemini API key pool." />
+                        <TextBlock x:Name="LiveShortcutConflictText" Margin="0,0,0,10"
+                                   Style="{StaticResource SubtleTextStyle}" TextWrapping="Wrap" Visibility="Collapsed" />
                         <CheckBox x:Name="LiveModeEnabledCheckBox"
                                   Margin="0,0,0,10"
                                   Foreground="{DynamicResource Brush.TextMain}"
@@ -1004,8 +1006,8 @@
                                   HorizontalAlignment="Stretch"
                                   Style="{StaticResource GlassComboBoxStyle}"
                                   SelectionChanged="LiveModePermissionCombo_OnSelectionChanged">
-                            <ComboBoxItem Content="Auto Execute (Recommended)" Tag="AutoExecute" />
                             <ComboBoxItem Content="Require Confirmation" Tag="AlwaysAsk" />
+                            <ComboBoxItem Content="Auto Execute" Tag="AutoExecute" />
                         </ComboBox>
                         <Button x:Name="ToggleLiveModeButton"
                                 Height="38"
@@ -1023,7 +1025,7 @@
                                    Style="{StaticResource SubtleTextStyle}"
                                    FontSize="10"
                                    TextWrapping="Wrap"
-                                   Text="Auto Execute is the default. Switch to Require Confirmation for approval before routine actions. Irreversible system actions still require confirmation." />
+                                   Text="When asked, say 'confirm action' or click Confirm. Choose Auto Execute for trusted routines to skip routine prompts. Sensitive actions still ask." />
                     </StackPanel>
                 </Border>
 
@@ -1056,7 +1058,7 @@
             </Grid>
             </ScrollViewer>
                 </TabItem>
-                <TabItem Header="How to Use"
+                <TabItem x:Name="GuideTab" Header="How to Use"
                          Style="{StaticResource SettingsTabItemStyle}">
                     <ScrollViewer x:Name="HowToUseScrollViewer"
                                   VerticalScrollBarVisibility="Auto"
@@ -1075,12 +1077,14 @@
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource HeadlineTextStyle}"
                                                FontSize="21"
-                                               Text="Start where you are" />
+                                               Text="Getting started" />
                                     <TextBlock Margin="0,8,0,0"
                                                Style="{StaticResource SubtleTextStyle}"
                                                FontSize="12.5"
                                                TextWrapping="Wrap"
-                                               Text="Cursivis turns what is already on your screen into useful AI help. Select, trigger, review, then keep working without opening a separate chat." />
+                                               Text="Select something on screen, press Cursivis Go, and see the result without leaving your app. You can return to this guide at any time." />
+                                    <Button HorizontalAlignment="Left" Margin="0,10,0,0" Padding="12,5"
+                                            Content="Open AI settings" Style="{StaticResource MutedButtonStyle}" Click="GuideOpenSettings_OnClick" />
                                 </StackPanel>
                             </Border>
 
@@ -1093,7 +1097,7 @@
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource HeadlineTextStyle}" FontSize="13" Text="1. Connect your AI" />
                                     <TextBlock Margin="0,6,0,0" Style="{StaticResource SubtleTextStyle}" FontSize="11.5" TextWrapping="Wrap"
-                                               Text="Choose API LLM (Recommended), paste your Gemini API key, wait for the saved confirmation, then press Test. Local LLM stays private on your PC, but needs Ollama and a downloaded model." />
+                                               Text="In Settings, choose API LLM. Select Get API Key, paste your Gemini key, wait for Saved, then select Test. For local text and image requests instead, choose Local LLM and select an Ollama model. Live Mode still needs a Gemini key." />
                                 </StackPanel>
                             </Border>
 
@@ -1104,9 +1108,10 @@
                                     BorderThickness="1"
                                     Padding="16">
                                 <StackPanel>
-                                    <TextBlock Style="{StaticResource HeadlineTextStyle}" FontSize="13" Text="2. Choose a trigger" />
+                                    <TextBlock Style="{StaticResource HeadlineTextStyle}" FontSize="13" Text="2. Try Cursivis Go" />
                                     <TextBlock Margin="0,6,0,0" Style="{StaticResource SubtleTextStyle}" FontSize="11.5" TextWrapping="Wrap"
-                                               Text="In Logi Options+, assign Cursivis Go to an Actions Ring bubble, Creative Console button, or your MX gesture shortcut. Use Capture in Settings to record a shortcut, press Connect, then assign the same shortcut in Logi Options+." />
+                                               Text="In Logi Options+, assign Cursivis Go to an Actions Ring slot or Creative Console button. In Notepad, type and select 'What is two plus two?' and press Go. No browser extension is needed for this." />
+                                    <TextBlock x:Name="GuideGoShortcut" Margin="0,7,0,0" Style="{StaticResource SubtleTextStyle}" FontSize="11.5" TextWrapping="Wrap" />
                                 </StackPanel>
                             </Border>
 
@@ -1117,11 +1122,14 @@
                                     BorderThickness="1"
                                     Padding="16">
                                 <StackPanel>
-                                    <TextBlock Style="{StaticResource HeadlineTextStyle}" FontSize="13" Text="3. Pick the right Cursivis action" />
+                                    <TextBlock Style="{StaticResource HeadlineTextStyle}" FontSize="13" Text="3. Try Live Mode" />
                                     <TextBlock Margin="0,7,0,0" Style="{StaticResource SubtleTextStyle}" FontSize="11.5" TextWrapping="Wrap"
-                                               Text="Cursivis Go understands selected text or an image. Cursivis Talk captures a voice instruction. Cursivis Snip lets you capture part of the screen. Prompt Optimizer improves a rough draft. Take Action follows through on supported browser workflows." />
+                                               Text="Try the Cursivis Live Mode tile or Start Live Mode in Settings. Ask 'What can I do with Cursivis?' and use the same button to stop. When asked to approve an action, say 'confirm action' or click Confirm. During a session your microphone audio goes to Gemini." />
+                                    <TextBlock x:Name="GuideLiveShortcuts" Margin="0,7,0,0" Style="{StaticResource SubtleTextStyle}" FontSize="11.5" TextWrapping="Wrap" />
                                     <TextBlock Margin="0,7,0,0" Style="{StaticResource SubtleTextStyle}" FontSize="11.5" TextWrapping="Wrap"
-                                               Text="Cursivis Live Mode is a continuous voice session for questions and permission-aware Windows actions. Press Ctrl+Alt+Q or its Logitech action to start, and Ctrl+Alt+X to stop." />
+                                               Text="Require Confirmation is on by default. For trusted, hands-free routines we recommend trying Auto Execute: Settings > Live Mode > Action confirmations. Routine actions can then run without asking. Sensitive system actions and actions following a private read still ask. Switch back any time." />
+                                    <Button HorizontalAlignment="Left" Margin="0,10,0,0" Padding="12,5"
+                                            Content="View action confirmations" Style="{StaticResource MutedButtonStyle}" Click="GuidePermissions_OnClick" />
                                 </StackPanel>
                             </Border>
 
@@ -1133,6 +1141,8 @@
                                     Padding="16">
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource HeadlineTextStyle}" FontSize="13" Text="Need a hand?" />
+                                    <TextBlock Margin="0,7,0,0" Style="{StaticResource SubtleTextStyle}" FontSize="11.5" TextWrapping="Wrap"
+                                               Text="Talk (Ctrl+Alt+V) gives one instruction. Take Action (Ctrl+Alt+A) works with supported browser forms and tasks. Snip selects a screen region. Prompt Optimizer improves a draft. Settings reopens this window. Assign these actions in Options+; advanced control of an existing browser tab also needs the Cursivis extension." />
                                     <TextBlock Margin="0,6,0,0" Style="{StaticResource SubtleTextStyle}" FontSize="11.5" TextWrapping="Wrap"
                                                Text="Use Diagnostics &amp; Repair if a trigger does not respond. It checks the Companion, Hotkey Host, backend, startup registration, and Logitech connection without restarting healthy components." />
                                 </StackPanel>

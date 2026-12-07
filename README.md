@@ -43,13 +43,17 @@ The setup page gives you a single Windows Companion Setup download. Open it once
 
 Windows may ask you to confirm before running the setup file. Browsers do not allow websites to run installers silently, so that confirmation is expected.
 
-Use current Logi Options+ on Windows 10 or 11 (x64). The 1.5.4 Logitech
-plugin needs Logi Plugin Service 6.4 or later. Install matching 1.5.4 versions
-of the plugin and Companion; earlier components do not use the authenticated
-connection required by 1.5.4. The setup page links to the matching plugin
-package for users who do not yet see 1.5.4 in Options+. Saved settings and API
-keys stay with your Windows account. If actions do not appear after an update,
+Use current Logi Options+ on Windows 10 or 11 (x64), with Logi Plugin Service
+6.4 or later. Get Companion 1.5.5 from the setup website and the plugin from
+the [Cursivis Marketplace listing](https://marketplace.logi.com/plugin/Cursivis/en).
+Logitech publishes plugin updates after review. Saved settings and API keys
+stay with your Windows account. If actions do not appear after an update,
 use **Restart Logi Plugin Service** in Options+, then try the same binding.
+
+The first-run **How to Use** guide shows your shortcuts and how to try Live
+Mode. New installations ask before acting. For trusted, hands-free routines,
+choose **Settings > Live Mode > Action confirmations > Auto Execute**.
+Sensitive actions and actions following a private read still require approval.
 
 The Chromium extension is optional. To let Cursivis work with an already-open
 tab, enable Developer mode on your browser's Extensions page and choose
@@ -57,7 +61,7 @@ tab, enable Developer mode on your browser's Extensions page and choose
 Companion registers its native host automatically. No terminal commands or
 browser extension are required for ordinary selections, Talk, Snip, or Live Mode.
 
-For an offline install of 1.5.4, place the matching runtime ZIP next to the
+For an offline install of 1.5.5, place the matching runtime ZIP next to the
 Setup EXE and run Setup. Do not extract it or run a PowerShell installer.
 Setup verifies the same pinned SHA-256 it uses for downloads.
 

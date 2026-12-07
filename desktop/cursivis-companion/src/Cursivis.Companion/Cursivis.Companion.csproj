@@ -2,6 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <Version>1.5.5</Version>
     <TargetFramework>net8.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -23,6 +24,8 @@
   <ItemGroup>
     <Resource Include="Assets\cursivis-icon.png" />
     <Compile Include="..\..\..\..\shared\local-ipc\LocalIpc.cs" Link="Security\LocalIpc.cs" />
+    <Compile Include="..\..\..\..\shared\local-ipc\StartupPolicy.cs" Link="Security\StartupPolicy.cs" />
+    <Compile Include="..\..\..\..\shared\local-ipc\InstalledRuntime.cs" Link="Security\InstalledRuntime.cs" />
     <Compile Include="..\..\..\..\shared\local-ipc\BrowserNativeRegistration.cs" Link="Security\BrowserNativeRegistration.cs" />
     <InternalsVisibleTo Include="Cursivis.Companion.Tests" />
   </ItemGroup>

@@ -42,7 +42,7 @@ Live Mode is off until the user starts it and stops capturing microphone audio w
 
 Live Mode stores its preferences, workflows, to-do items, intent memory explicitly requested by the user, and recent action outcomes locally under the current Windows account. API keys remain in the existing DPAPI-protected Cursivis runtime profile and are not duplicated into Live Mode settings.
 
-The default Live Mode setting auto-executes routine actions. Users can switch to Require Confirmation in Settings. Screen inspection and camera capture are one-shot actions initiated by an explicit user request and are visibly reported; irreversible system actions require a fresh confirmation. Users can stop Live Mode at any time by pressing the Live Mode action again.
+Live Mode requires confirmation by default for computer actions and private context reads. Users can choose Auto Execute for trusted routines in Settings. Screen inspection and camera capture are one-shot actions and are visibly reported; sensitive system actions require fresh confirmation. Dictated paste content is marked to exclude it from Windows clipboard history and cloud sync. Cursivis does not retain dictated text in its typing action history. Press the Live Mode action again to stop the session.
 
 ## Browser Actions
 

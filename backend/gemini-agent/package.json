@@ -23,7 +23,7 @@
     "ajv-formats": "^3.0.1",
     "express": "^5.2.1",
     "sharp": "^0.35.1",
-    "ws": "^8.18.3"
+    "ws": "^8.23.0"
   },
   "devDependencies": {
     "supertest": "^7.2.2"

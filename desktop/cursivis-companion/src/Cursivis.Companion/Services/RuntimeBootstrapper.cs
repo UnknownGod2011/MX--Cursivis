@@ -55,11 +55,6 @@ public sealed class RuntimeBootstrapper
             return;
         }
 
-        if (!Directory.Exists(profile.BackendDir))
-        {
-            return;
-        }
-
         var environment = new Dictionary<string, string>
         {
             ["PORT"] = ResolvePort(profile.BackendUrl).ToString(),
@@ -71,7 +66,7 @@ public sealed class RuntimeBootstrapper
         };
         AddProviderEnvironment(environment, profile);
 
-        StartNodeServer(profile, profile.BackendDir, LocalIpc.Backend, environment);
+        if (!StartNodeScript(LocalIpc.Backend, environment)) return;
         await WaitForHealthyAsync($"{profile.BackendUrl.TrimEnd('/')}/health", TimeSpan.FromSeconds(30), cancellationToken, LocalIpc.Backend);
     }
 
@@ -90,58 +85,38 @@ public sealed class RuntimeBootstrapper
             return;
         }
 
-        if (!Directory.Exists(profile.BrowserAgentDir))
-        {
-            return;
-        }
-
-        StartNodeServer(
-            profile,
-            profile.BrowserAgentDir,
+        if (!StartNodeScript(
             LocalIpc.BrowserAgent,
             new Dictionary<string, string>
             {
                 ["CURSIVIS_BROWSER_CHANNEL"] = "chrome",
                 ["CURSIVIS_BROWSER_AGENT_PORT"] = new Uri(profile.BrowserAgentUrl).Port.ToString()
-            });
+            })) return;
 
         await WaitForHealthyAsync($"{profile.BrowserAgentUrl.TrimEnd('/')}/health", TimeSpan.FromSeconds(20), cancellationToken, LocalIpc.BrowserAgent);
     }
 
     private static async Task EnsureExtensionBridgeAsync(RuntimeLaunchProfile profile, CancellationToken cancellationToken)
     {
-        RegisterInstalledBrowserHost(profile);
+        RegisterInstalledBrowserHost();
         if (await IsHealthyAsync($"{profile.ExtensionBridgeUrl.TrimEnd('/')}/health", cancellationToken, LocalIpc.BrowserBridge))
         {
             return;
         }
 
-        var hostJs = Path.Combine(profile.ExtensionBridgeDir, "src", "host.js");
-        if (!File.Exists(hostJs))
-        {
-            return;
-        }
-
-        StartNodeScript(profile, profile.ExtensionBridgeDir, hostJs, LocalIpc.BrowserBridge, new Dictionary<string, string>
+        if (!StartNodeScript(LocalIpc.BrowserBridge, new Dictionary<string, string>
         {
             ["CURSIVIS_EXTENSION_BRIDGE_PORT"] = new Uri(profile.ExtensionBridgeUrl).Port.ToString()
-        });
+        })) return;
         await WaitForHealthyAsync($"{profile.ExtensionBridgeUrl.TrimEnd('/')}/health", TimeSpan.FromSeconds(15), cancellationToken, LocalIpc.BrowserBridge);
     }
 
-    private static void RegisterInstalledBrowserHost(RuntimeLaunchProfile profile)
+    private static void RegisterInstalledBrowserHost()
     {
-        if (string.IsNullOrWhiteSpace(profile.ExtensionBridgeDir))
-        {
-            return;
-        }
-        var extensionDir = Path.GetFullPath(Path.Combine(profile.ExtensionBridgeDir, "..", "browser-extension-chromium"));
-        var nativeHostExe = Path.GetFullPath(Path.Combine(profile.ExtensionBridgeDir, "..", "..", "app",
-            "browser-native-host", "Cursivis.BrowserNativeHost.exe"));
-        if (!File.Exists(nativeHostExe) || !File.Exists(Path.Combine(extensionDir, "manifest.json")))
-        {
-            return;
-        }
+        var manifest = InstalledRuntime.Find(@"desktop\browser-extension-chromium\manifest.json");
+        var nativeHostExe = InstalledRuntime.Find(@"app\browser-native-host\Cursivis.BrowserNativeHost.exe");
+        if (manifest is null || nativeHostExe is null) return;
+        var extensionDir = Path.GetDirectoryName(manifest)!;
 
         try
         {
@@ -154,39 +129,29 @@ public sealed class RuntimeBootstrapper
         }
     }
 
-    private static void StartNodeServer(RuntimeLaunchProfile profile, string projectDir, string scope, IReadOnlyDictionary<string, string> environment)
-    {
-        var serverJs = Path.Combine(projectDir, "src", "server.js");
-        if (!File.Exists(serverJs))
-        {
-            return;
-        }
-
-        StartNodeScript(profile, projectDir, serverJs, scope, environment);
-    }
-
-    private static void StartNodeScript(
-        RuntimeLaunchProfile profile,
-        string projectDir,
-        string scriptPath,
+    private static bool StartNodeScript(
         string scope,
         IReadOnlyDictionary<string, string> environment)
     {
-        var nodeExe = TryResolvePortableNodeExe(profile, projectDir);
-        if (string.IsNullOrWhiteSpace(nodeExe))
+        var nodeExe = InstalledRuntime.Find(@"node\node.exe");
+        var packagedScript = scope switch
         {
-            return;
-        }
+            LocalIpc.Backend => InstalledRuntime.Find(@"backend\gemini-agent\src\server.js"),
+            LocalIpc.BrowserAgent => InstalledRuntime.Find(@"desktop\browser-action-agent\src\server.js"),
+            LocalIpc.BrowserBridge => InstalledRuntime.Find(@"desktop\browser-native-host\src\host.js"),
+            _ => null
+        };
+        if (nodeExe is null || packagedScript is null) return false;
 
         var psi = new ProcessStartInfo
         {
             FileName = nodeExe,
-            WorkingDirectory = projectDir,
+            WorkingDirectory = Path.GetDirectoryName(Path.GetDirectoryName(packagedScript))!,
             UseShellExecute = false,
             CreateNoWindow = true,
             WindowStyle = ProcessWindowStyle.Hidden
         };
-        psi.ArgumentList.Add(scriptPath);
+        psi.ArgumentList.Add(packagedScript);
         psi.Environment.Remove("NODE_OPTIONS");
         psi.Environment.Remove("NODE_PATH");
         psi.Environment["NODE_ENV"] = "production";
@@ -204,6 +169,7 @@ public sealed class RuntimeBootstrapper
         }
 
         using var process = Process.Start(psi);
+        return process is not null;
     }
 
     private static void SetServiceCredential(ProcessStartInfo startInfo, string name, string scope)
@@ -219,45 +185,7 @@ public sealed class RuntimeBootstrapper
         }
     }
 
-    private static string? TryResolvePortableNodeExe(RuntimeLaunchProfile profile, string projectDir)
-    {
-        foreach (var root in CandidateRuntimeRoots(profile, projectDir))
-        {
-            var nodeExe = Path.Combine(root, "node", "node.exe");
-            if (File.Exists(nodeExe))
-            {
-                return nodeExe;
-            }
-        }
 
-        return null;
-    }
-
-    private static IEnumerable<string> CandidateRuntimeRoots(RuntimeLaunchProfile profile, string projectDir)
-    {
-        var dirs = new[]
-        {
-            Path.GetDirectoryName(profile.CompanionExecutable),
-            profile.BackendDir,
-            profile.BrowserAgentDir,
-            profile.ExtensionBridgeDir,
-            projectDir
-        };
-
-        foreach (var dir in dirs)
-        {
-            if (string.IsNullOrWhiteSpace(dir))
-            {
-                continue;
-            }
-
-            var current = new DirectoryInfo(dir);
-            for (var i = 0; current is not null && i < 8; i++, current = current.Parent)
-            {
-                yield return current.FullName;
-            }
-        }
-    }
 
     private static bool TryStartInstalledOllama()
     {

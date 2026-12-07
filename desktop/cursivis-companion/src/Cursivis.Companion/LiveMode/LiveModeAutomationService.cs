@@ -39,9 +39,12 @@ public sealed class LiveModeAutomationService : IDisposable
     private readonly Dictionary<string, System.Threading.Timer> _timers = new(StringComparer.OrdinalIgnoreCase);
     private readonly string _todosPath;
     private PendingJarvisAction _pending;
-    private string _confirmedPendingActionId = "";
-    private DateTimeOffset? _lastExplicitConfirmationAt;
-    private bool _executingApprovedAction;
+    private readonly IntentMemoryService _memory;
+    private readonly TimeProvider _clock;
+    private readonly StringBuilder _consentTranscript = new();
+    private string _speechForPendingId;
+    private bool _hasInput, _inputTooLong, _turnEnded;
+    private volatile bool _readPrivateContext;
     private bool _disposed;
 
     public LiveModeAutomationService(
@@ -50,7 +53,8 @@ public sealed class LiveModeAutomationService : IDisposable
         LiveModeActionHistoryService history,
         LearnedMappingService mappings,
         ExtensionAutomationClient extensionAutomationClient,
-        Action openSettings)
+        Action openSettings,
+        IntentMemoryService memory, TimeProvider clock = null)
     {
         _notifications = notifications;
         _settings = settings;
@@ -61,6 +65,8 @@ public sealed class LiveModeAutomationService : IDisposable
         _browsers = new BrowserLauncherService(_apps, settings);
         _extensionAutomationClient = extensionAutomationClient;
         _openSettings = openSettings;
+        _memory = memory;
+        _clock = clock ?? TimeProvider.System;
         _todosPath = Path.Combine(settings.DataDir, "live-mode-todos.json");
     }
 
@@ -83,6 +89,7 @@ public sealed class LiveModeAutomationService : IDisposable
         CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        if (LiveModePermissionPolicy.ReadsContext(toolName, GetString(args, "action"))) MarkContextRead();
         return toolName switch
         {
             "open_app" => OpenApp(GetString(args, "app_name")),
@@ -109,6 +116,8 @@ public sealed class LiveModeAutomationService : IDisposable
             "save_note" => SaveNote(GetString(args, "text"), GetString(args, "title")),
             "add_todo" => AddTodo(GetString(args, "text")),
             "list_todos" => ListTodos(),
+            "remember_intent" => RememberIntent(args),
+            "forget_intent_memory" => ForgetIntent(args),
             "complete_todo" => CompleteTodo(GetString(args, "query")),
             "set_timer" => SetTimer(GetInt(args, "minutes"), GetString(args, "label")),
             "system_control" => SystemControl(GetString(args, "action"), GetInt(args, "value")),
@@ -172,7 +181,7 @@ public sealed class LiveModeAutomationService : IDisposable
             GetString(args, "action"),
             toolName == "open_app" ? GetString(args, "app_name") : "",
             _settings.Current.LiveModePermissionMode,
-            _executingApprovedAction);
+            _readPrivateContext);
     }
 
     private Dictionary<string, object> RequestRoutinePermission(string toolName, JsonElement args)
@@ -180,23 +189,25 @@ public sealed class LiveModeAutomationService : IDisposable
         var description = DescribeRoutineAction(toolName, args);
         lock (_pendingLock)
         {
+            if (CurrentPendingLocked() != null)
+                return Result(false, "Finish or cancel the current permission request first.", confirmationRequired: true);
             _pending = new PendingJarvisAction
             {
                 ToolName = toolName,
+                RequestedAt = _clock.GetUtcNow(),
                 Args = args.ValueKind == JsonValueKind.Undefined
                     ? JsonSerializer.SerializeToElement(new { })
                     : args.Clone(),
                 Action = toolName,
                 Description = description,
             };
-            ClearPendingConfirmationLocked();
         }
 
         LiveModeState.SetUi(LiveModeVoicePhase.Thinking, "Permission required", description);
         _history.Add("permission_requested", description, true, true);
         return Result(
             true,
-            $"{description}. Ask the user to say confirm or cancel.",
+            $"{description}. Ask the user to say 'confirm action' or 'cancel'.",
             confirmationRequired: true,
             extras: new()
             {
@@ -211,6 +222,12 @@ public sealed class LiveModeAutomationService : IDisposable
 
     private static string DescribeRoutineAction(string toolName, JsonElement args) => toolName switch
     {
+        "get_desktop_context" => "Read the active window and clipboard",
+        "get_browser_context" => "Read the current browser tab",
+        "get_clipboard_text" => "Read the clipboard",
+        "get_selected_text" => "Read the current selection",
+        "remember_intent" => "Save an intent memory",
+        "forget_intent_memory" => "Remove an intent memory",
         "open_app" => $"Open {GetString(args, "app_name")}",
         "open_url" => $"Open {GetString(args, "url")}",
         "open_folder" => $"Open the {GetString(args, "folder")} folder",
@@ -250,40 +267,123 @@ public sealed class LiveModeAutomationService : IDisposable
         _ => $"Run {toolName.Replace('_', ' ')}",
     };
 
-    public void ObserveUserTranscript(string text)
+    private Dictionary<string, object> RememberIntent(JsonElement args)
     {
-        PendingJarvisAction pending;
+        var entry = _memory.Remember(GetString(args, "key"), GetString(args, "value") ?? GetString(args, "text"));
+        return Result(true, "Saved to intent memory.", extras: new()
+        {
+            ["key"] = entry.Key, ["value"] = entry.Value, ["count"] = _memory.Snapshot().Count,
+            ["max_entries"] = IntentMemoryService.MaxEntries
+        });
+    }
+
+    private Dictionary<string, object> ForgetIntent(JsonElement args)
+    {
+        var removed = _memory.Forget(GetString(args, "key_or_id") ?? GetString(args, "key") ?? GetString(args, "id"));
+        return Result(true, removed ? "Removed from intent memory." : "No matching intent memory was found.",
+            extras: new() { ["removed"] = removed });
+    }
+
+    public void ResetSession()
+    {
         lock (_pendingLock)
-            pending = _pending;
-        if (pending == null)
-            return;
-
-        var normalized = NormalizePhraseText(text);
-        if (ContainsPhrase(normalized, "cancel", "no", "nope", "do not", "don't", "stop", "never mind"))
         {
-            lock (_pendingLock)
-            {
-                _pending = null;
-                ClearPendingConfirmationLocked();
-            }
-            _history.Add("confirmation_cancelled", pending.Description, true);
-            return;
-        }
-
-        if (normalized.Length <= 80
-            && ContainsPhrase(normalized, "yes", "yeah", "yep", "sure", "confirm", "go ahead", "proceed", "do it", "okay do it", "ok do it"))
-        {
-            lock (_pendingLock)
-            {
-                if (_pending?.Id == pending.Id)
-                {
-                    _pending.ConfirmedAt = DateTimeOffset.UtcNow;
-                    _confirmedPendingActionId = pending.Id;
-                    _lastExplicitConfirmationAt = _pending.ConfirmedAt;
-                }
-            }
+            _pending = null;
+            ResetInputLocked();
+            _readPrivateContext = false;
+            _turnEnded = false;
         }
     }
+
+    public void EndModelTurn() { lock (_pendingLock) _turnEnded = true; }
+    internal void MarkContextRead()
+    {
+        lock (_pendingLock) { _readPrivateContext = true; _turnEnded = false; }
+    }
+
+    internal void CancelApproval()
+    {
+        lock (_pendingLock) { _pending = null; ResetInputLocked(); }
+    }
+
+    private PendingJarvisAction CurrentPendingLocked()
+    {
+        if (_pending != null && _clock.GetUtcNow() - _pending.RequestedAt > ConsentWindow)
+            _pending = null;
+        return _pending;
+    }
+
+    internal (string Id, string Description)? VisibleApproval()
+    {
+        lock (_pendingLock)
+            return CurrentPendingLocked() is { ConfirmedAt: null } pending ? (pending.Id, pending.Description) : null;
+    }
+
+    internal bool ChooseInOverlay(string id, bool allow)
+    {
+        lock (_pendingLock)
+        {
+            if (CurrentPendingLocked() is not { ConfirmedAt: null } pending || pending.Id != id) return false;
+            if (!allow) { _pending = null; return false; }
+            ResetInputLocked();
+            pending.ConfirmedAt = _clock.GetUtcNow();
+            pending.ApprovedLocally = true;
+            return true;
+        }
+    }
+
+    private void ResetInputLocked()
+    {
+        _consentTranscript.Clear();
+        _hasInput = _inputTooLong = false;
+        _speechForPendingId = null;
+    }
+
+    // Only microphone input enters this gate. Bind the whole utterance to the action that
+    // was pending when it began; partial transcripts and assistant output cannot authorize.
+    public bool ObserveInput(string fragment, bool complete)
+    {
+        lock (_pendingLock)
+        {
+            CurrentPendingLocked();
+            if (!string.IsNullOrEmpty(fragment))
+            {
+                if (!_hasInput)
+                {
+                    _hasInput = true;
+                    _speechForPendingId = _pending?.Id;
+                    if (_pending == null && _turnEnded) _readPrivateContext = false;
+                    _turnEnded = false;
+                }
+                if (_speechForPendingId != null && !_inputTooLong)
+                {
+                    if (_consentTranscript.Length + fragment.Length > 64) _inputTooLong = true;
+                    else _consentTranscript.Append(fragment);
+                }
+            }
+            if (!complete) return false;
+            var notify = false;
+            if (_pending != null && _pending.Id == _speechForPendingId)
+            {
+                var spoken = _inputTooLong ? "" : _consentTranscript.ToString().Trim().TrimEnd('.', '!').TrimEnd();
+                var pending = _pending;
+                if (_clock.GetUtcNow() - pending.RequestedAt > ConsentWindow
+                    || spoken.Equals("cancel", StringComparison.OrdinalIgnoreCase)
+                    || spoken.Equals("no", StringComparison.OrdinalIgnoreCase))
+                    _pending = null;
+                else if (spoken.Equals("confirm action", StringComparison.OrdinalIgnoreCase))
+                {
+                    pending.ConfirmedAt = _clock.GetUtcNow();
+                    notify = pending.ConfirmationRequested;
+                }
+                else if (!pending.ApprovedLocally) pending.ConfirmedAt = null;
+            }
+            ResetInputLocked();
+            return notify;
+        }
+    }
+
+    private static readonly TimeSpan ConsentWindow = TimeSpan.FromSeconds(30);
 
     public object PendingSnapshot()
     {
@@ -703,11 +803,13 @@ public sealed class LiveModeAutomationService : IDisposable
     private async Task<Dictionary<string, object>> GetSelectedTextAsync(CancellationToken token)
     {
         var previous = ClipboardHelper.Capture();
-        var marker = $"keyboard-wtf-{Guid.NewGuid():N}";
+        var marker = $"cursivis-{Guid.NewGuid():N}";
+        if (previous is null || !ClipboardHelper.SetText(marker))
+            return Result(false, "The clipboard is busy. Please try again.");
         string selected;
         try
         {
-            ClipboardHelper.SetText(marker);
+
             SendKeysOnUiThread("^c");
             await Task.Delay(180, token);
             selected = ClipboardHelper.GetText();
@@ -725,32 +827,21 @@ public sealed class LiveModeAutomationService : IDisposable
         });
     }
 
-    private async Task<Dictionary<string, object>> ReplaceSelectedTextAsync(string text, CancellationToken token)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return Result(false, "What text should replace the selection?", needsClarification: true);
-        var previous = ClipboardHelper.Capture();
-        try
-        {
-            ClipboardHelper.SetText(text);
-            SendKeysOnUiThread("^v");
-            await Task.Delay(220, token);
-        }
-        finally
-        {
-            ClipboardHelper.Restore(previous);
-        }
-        return Logged("replace_selected_text", Limit(text, 120), true, "Replaced the selected text.");
-    }
+    private Task<Dictionary<string, object>> ReplaceSelectedTextAsync(string text, CancellationToken token) =>
+        PasteTextAsync(text, true, token);
 
-    private async Task<Dictionary<string, object>> TypeTextAsync(string text, CancellationToken token)
+    private Task<Dictionary<string, object>> TypeTextAsync(string text, CancellationToken token) =>
+        PasteTextAsync(text, false, token);
+
+    private async Task<Dictionary<string, object>> PasteTextAsync(string text, bool replace, CancellationToken token)
     {
         if (string.IsNullOrWhiteSpace(text))
-            return Result(false, "What should I type?", needsClarification: true);
+            return Result(false, replace ? "What text should replace the selection?" : "What should I type?", needsClarification: true);
         var previous = ClipboardHelper.Capture();
+        if (previous is null || !ClipboardHelper.SetText(text))
+            return Result(false, "The clipboard is busy. Nothing was pasted. Please try again.");
         try
         {
-            ClipboardHelper.SetText(text);
             SendKeysOnUiThread("^v");
             await Task.Delay(220, token);
         }
@@ -758,7 +849,8 @@ public sealed class LiveModeAutomationService : IDisposable
         {
             ClipboardHelper.Restore(previous);
         }
-        return Logged("type_text", Limit(text, 120), true, "Typed the text into the active field.");
+        return Logged(replace ? "replace_selected_text" : "type_text", "", true,
+            replace ? "Replaced the selected text." : "Typed the text into the active field.");
     }
 
     private Dictionary<string, object> PressKey(string key)
@@ -1389,7 +1481,8 @@ public sealed class LiveModeAutomationService : IDisposable
         if (string.IsNullOrWhiteSpace(message))
             return Result(false, "What should the WhatsApp message say?", needsClarification: true);
 
-        ClipboardHelper.SetText(message.Trim());
+        if (!ClipboardHelper.SetText(message.Trim()))
+            return Result(false, "The clipboard is busy. The message was not copied.");
         if (!string.IsNullOrWhiteSpace(phoneNumber))
         {
             var digits = new string(phoneNumber.Where(char.IsDigit).ToArray());
@@ -1423,8 +1516,8 @@ public sealed class LiveModeAutomationService : IDisposable
     {
         if (string.IsNullOrWhiteSpace(text))
             return Result(false, "What should I copy?", needsClarification: true);
-        ClipboardHelper.SetText(text);
-        return Logged("copy_text", Limit(text, 120), true, "Copied to clipboard.");
+        if (!ClipboardHelper.SetText(text)) return Result(false, "The clipboard is busy. Nothing was copied.");
+        return Logged("copy_text", "", true, "Copied to clipboard.");
     }
 
     private Dictionary<string, object> CreateWorkflow(JsonElement args)
@@ -1537,7 +1630,7 @@ public sealed class LiveModeAutomationService : IDisposable
             return Result(false, "Which app should I close?", needsClarification: true);
 
         if (_settings.Current.LiveModePermissionMode == LiveModePermissionMode.AutoExecute
-            && normalized is "close active app" or "close app")
+            && !_readPrivateContext && normalized is "close active app" or "close app")
         {
             var result = WindowAction("close", normalized == "close app" ? target : "");
             result["auto_executed"] = true;
@@ -1558,65 +1651,52 @@ public sealed class LiveModeAutomationService : IDisposable
 
         lock (_pendingLock)
         {
+            if (CurrentPendingLocked() != null)
+                return Result(false, "Finish or cancel the current permission request first.", confirmationRequired: true);
             _pending = new PendingJarvisAction
             {
                 IsSensitive = true,
+                RequestedAt = _clock.GetUtcNow(),
                 Action = normalized,
                 Target = target ?? "",
                 Description = description,
             };
-            ClearPendingConfirmationLocked();
         }
         LiveModeState.SetUi(LiveModeVoicePhase.Thinking, "Confirmation required", description);
         _history.Add("confirmation_requested", description, true, true);
-        return Result(true, $"{description}. Ask the user to say confirm or cancel.", confirmationRequired: true,
+        return Result(true, $"{description}. Ask the user to say 'confirm action' or 'cancel'.", confirmationRequired: true,
             extras: new() { ["description"] = description });
     }
 
     private async Task<Dictionary<string, object>> ConfirmPendingActionAsync(CancellationToken token)
     {
         PendingJarvisAction pending;
-        DateTimeOffset? confirmedAt;
         lock (_pendingLock)
         {
             pending = _pending;
-            confirmedAt = pending != null
-                && string.Equals(_confirmedPendingActionId, pending.Id, StringComparison.Ordinal)
-                ? _lastExplicitConfirmationAt
-                : pending?.ConfirmedAt;
-        }
-        if (pending == null)
-            return Result(false, "There is no pending action.", supported: false);
-        if (confirmedAt == null
-            || confirmedAt < pending.RequestedAt
-            || DateTimeOffset.UtcNow - confirmedAt > TimeSpan.FromSeconds(30))
-        {
-            LiveModeLog.Info(
-                $"boundary=confirmation.rejected pending=True token_match={string.Equals(_confirmedPendingActionId, pending.Id, StringComparison.Ordinal)}");
-            return Result(false, "The user has not confirmed this action yet. Ask them to say confirm or cancel.",
-                confirmationRequired: true);
-        }
-
-        lock (_pendingLock)
-        {
-            if (_pending?.Id != pending.Id)
-                return Result(false, "The pending action changed before it could be confirmed.", confirmationRequired: true);
+            if (pending == null || _clock.GetUtcNow() - pending.RequestedAt > ConsentWindow)
+            {
+                _pending = null;
+                return Result(false, "No current approval request. Ask the user to request the action again.");
+            }
+            if (!pending.ConfirmedAt.HasValue || (_hasInput && !pending.ApprovedLocally))
+            {
+                // Google can deliver the tool call before the final microphone transcript.
+                pending.ConfirmationRequested = true;
+                return Result(false, "Not executed. Wait for the user to say 'confirm action' or use Confirm on the Cursivis overlay.",
+                    confirmationRequired: true);
+            }
             _pending = null;
-            ClearPendingConfirmationLocked();
         }
-        LiveModeLog.Info("boundary=confirmation.accepted");
-        if (pending.IsSensitive)
-            return ExecuteSensitiveAction(pending);
+        return await ExecuteApprovedAsync(pending, token);
+    }
 
-        _executingApprovedAction = true;
-        try
-        {
-            return await ExecuteCoreAsync(pending.ToolName, pending.Args, token);
-        }
-        finally
-        {
-            _executingApprovedAction = false;
-        }
+    private async Task<Dictionary<string, object>> ExecuteApprovedAsync(PendingJarvisAction pending, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        LiveModeLog.Info("boundary=confirmation.accepted");
+        return pending.IsSensitive ? ExecuteSensitiveAction(pending)
+            : await ExecuteCoreAsync(pending.ToolName, pending.Args, token);
     }
 
     private Dictionary<string, object> CancelPendingAction()
@@ -1624,16 +1704,12 @@ public sealed class LiveModeAutomationService : IDisposable
         lock (_pendingLock)
         {
             _pending = null;
-            ClearPendingConfirmationLocked();
+
         }
         return Result(true, "Pending action cancelled.");
     }
 
-    private void ClearPendingConfirmationLocked()
-    {
-        _confirmedPendingActionId = "";
-        _lastExplicitConfirmationAt = null;
-    }
+
 
     private Dictionary<string, object> ExecuteSensitiveAction(PendingJarvisAction pending)
     {
@@ -1856,12 +1932,7 @@ public sealed class LiveModeAutomationService : IDisposable
         return NormalizeWords(wordsOnly);
     }
 
-    private static bool ContainsPhrase(string value, params string[] phrases)
-    {
-        var padded = $" {value} ";
-        return phrases.Any(phrase =>
-            padded.Contains($" {NormalizePhraseText(phrase)} ", StringComparison.OrdinalIgnoreCase));
-    }
+
 
     private static bool Succeeded(Dictionary<string, object> result) =>
         result.TryGetValue("ok", out var ok) && ok is bool success && success;
@@ -2025,6 +2096,8 @@ public sealed class LiveModeAutomationService : IDisposable
         public string Description { get; init; } = "";
         public DateTimeOffset RequestedAt { get; init; } = DateTimeOffset.UtcNow;
         public DateTimeOffset? ConfirmedAt { get; set; }
+        public bool ConfirmationRequested { get; set; }
+        public bool ApprovedLocally { get; set; }
     }
 
     private sealed class JarvisTodo

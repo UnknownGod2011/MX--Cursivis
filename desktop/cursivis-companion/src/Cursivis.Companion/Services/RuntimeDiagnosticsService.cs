@@ -29,8 +29,8 @@ public sealed class RuntimeDiagnosticsService
 
         var repaired = new List<string>();
         var startupRegistration = new StartupRegistrationService();
-        await startupRegistration.EnsureRegisteredAsync();
-        repaired.Add("startup registration checked");
+        var startupReady = await startupRegistration.EnsureRegisteredAsync();
+        repaired.Add(startupReady ? "startup registration checked" : "Windows blocked startup registration");
 
         var hotkeyHost = new HotkeyHostService();
         if (!IsProcessRunning(profile.HotkeyHostExecutable))
@@ -61,6 +61,9 @@ public sealed class RuntimeDiagnosticsService
             await IsHttpHealthyAsync(profile.ExtensionBridgeUrl, LocalIpc.BrowserBridge, cancellationToken) &&
             await IsSocketHealthyAsync("ws://127.0.0.1:48711/cursivis-trigger/", LocalIpc.Trigger, cancellationToken) &&
             await IsSocketHealthyAsync("ws://127.0.0.1:48712/cursivis-haptics/", LocalIpc.Haptics, cancellationToken);
+
+        if (healthy && !startupReady)
+            return RuntimeDiagnosticsResult.NeedsRepair("Cursivis is running. Windows blocked automatic startup; open Companion after signing in.", repaired);
 
         return healthy
             ? RuntimeDiagnosticsResult.Healthy(

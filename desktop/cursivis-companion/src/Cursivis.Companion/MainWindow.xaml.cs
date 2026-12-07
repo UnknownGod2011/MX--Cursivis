@@ -58,6 +58,7 @@ public partial class MainWindow : Window
     private bool _isUpdatingAiBackend;
     private CancellationTokenSource? _localModelDownloadCts;
     private bool _allowWindowClose;
+    private bool _guidePending;
 
     public MainWindow(
         TriggerController triggerController,
@@ -71,6 +72,7 @@ public partial class MainWindow : Window
         _runtimeLaunchProfileService = new RuntimeLaunchProfileService();
         _runtimeGeminiClient = new GeminiClient();
         _liveModeCoordinator = liveModeCoordinator;
+        _guidePending = initialSettings.ShowSetupGuide;
         _showOrbDuringWorkflow = initialSettings.ShowOrbDuringWorkflow;
         _takeActionPromptPreference = initialSettings.TakeActionPromptPreference;
         _themeMode = initialSettings.ThemeMode;
@@ -104,7 +106,7 @@ public partial class MainWindow : Window
         DataObject.AddPastingHandler(ApiKeyTextBox, ApiKeyTextBox_OnPaste);
         _ = LoadRuntimeApiKeyIntoTextboxAsync();
         _ = LoadRuntimeAiBackendAsync();
-        SetLiveModePermissionCombo(_liveModeCoordinator?.PermissionMode ?? LiveModePermissionMode.AutoExecute);
+        SetLiveModePermissionCombo(_liveModeCoordinator?.PermissionMode ?? LiveModePermissionMode.AlwaysAsk);
         InitializeLiveModeControls();
         UpdateLiveModeStatus(new LiveModeStatusChangedEventArgs(
             LiveModeVoicePhase.Idle,
@@ -169,7 +171,7 @@ public partial class MainWindow : Window
 
     private void LiveModePermissionCombo_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_liveModeCoordinator is null ||
+        if (!_isModeInitialized || _liveModeCoordinator is null ||
             LiveModePermissionCombo.SelectedItem is not ComboBoxItem item ||
             item.Tag is not string value ||
             !Enum.TryParse<LiveModePermissionMode>(value, true, out var permissionMode))
@@ -516,6 +518,7 @@ public partial class MainWindow : Window
             var hotkeyHostService = new HotkeyHostService();
             await hotkeyHostService.RestartAsync();
             var registration = await WaitForHotkeyRegistrationStatusAsync(restartStartedUtc);
+            await RefreshLiveShortcutGuideAsync();
             if (registration?.LiveModeRegistered == false)
             {
                 return $"{registration.LiveModeHotkey} is already used by Windows or another app. Choose another Live Mode shortcut.";
@@ -537,33 +540,12 @@ public partial class MainWindow : Window
     private static async Task<HotkeyRegistrationStatus?> WaitForHotkeyRegistrationStatusAsync(
         DateTime restartStartedUtc)
     {
-        var statusPath = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Cursivis",
-            "hotkey-registration.json");
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(3);
 
         while (DateTime.UtcNow < deadline)
         {
-            try
-            {
-                if (File.Exists(statusPath))
-                {
-                    var json = await File.ReadAllTextAsync(statusPath);
-                    var status = JsonSerializer.Deserialize<HotkeyRegistrationStatus>(
-                        json,
-                        new JsonSerializerOptions(JsonSerializerDefaults.Web));
-                    if (status is not null &&
-                        status.UpdatedUtc >= restartStartedUtc.AddSeconds(-1))
-                    {
-                        return status;
-                    }
-                }
-            }
-            catch
-            {
-                // Retry while the host replaces its status file.
-            }
+            if (await ReadHotkeyRegistrationAsync() is { } status &&
+                status.UpdatedUtc >= restartStartedUtc.AddSeconds(-1)) return status;
 
             await Task.Delay(100);
         }
@@ -571,7 +553,23 @@ public partial class MainWindow : Window
         return null;
     }
 
-    private sealed record HotkeyRegistrationStatus(
+    private static async Task<HotkeyRegistrationStatus?> ReadHotkeyRegistrationAsync()
+    {
+        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Cursivis", "hotkey-registration.json");
+        try
+        {
+            await using var file = File.OpenRead(path);
+            return await JsonSerializer.DeserializeAsync<HotkeyRegistrationStatus>(file,
+                new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    internal sealed record HotkeyRegistrationStatus(
         DateTime UpdatedUtc,
         bool GoRegistered,
         bool TakeActionRegistered,
@@ -580,6 +578,57 @@ public partial class MainWindow : Window
         bool? CancelLiveModeRegistered,
         string LiveModeHotkey,
         string CancelLiveModeHotkey);
+
+    private async Task RefreshLiveShortcutGuideAsync()
+    {
+        if (_liveModeCoordinator?.Enabled == false)
+        {
+            GuideLiveShortcuts.Text = "Live Mode is off. Enable Cursivis Live Mode in Settings to use the tile, button or shortcuts.";
+            LiveShortcutConflictText.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var start = _liveModeCoordinator?.Hotkey ?? "Ctrl+Alt+Q";
+        var stop = _liveModeCoordinator?.CancelHotkey ?? "Ctrl+Alt+X";
+        var snapshot = await ReadHotkeyRegistrationAsync();
+        DateTime? hostStart = null;
+        if (snapshot != null)
+        {
+            try
+            {
+                var installed = Cursivis.Security.InstalledRuntime.Find(Cursivis.Security.InstalledRuntime.HotkeyHost);
+                foreach (var host in Process.GetProcessesByName("Cursivis.HotkeyHost"))
+                {
+                    using (host)
+                    {
+                        try
+                        {
+                            if (installed != null && string.Equals(host.MainModule?.FileName, installed, StringComparison.OrdinalIgnoreCase))
+                                hostStart = host.StartTime.ToUniversalTime();
+                        }
+                        catch (Exception error) when (error is Win32Exception or InvalidOperationException or NotSupportedException) { }
+                    }
+                }
+            }
+            catch (Exception error) when (error is Win32Exception or InvalidOperationException)
+            {
+                // If Windows cannot report the host, show configured bindings, not a stale conflict.
+            }
+        }
+        var conflict = ShortcutConflict(start, stop, snapshot, hostStart);
+        GuideLiveShortcuts.Text = conflict ?? $"Configured shortcuts: {start} to start or toggle; {stop} to stop. The Cursivis Live Mode tile also starts and stops the session.";
+        LiveShortcutConflictText.Text = conflict ?? string.Empty;
+        LiveShortcutConflictText.Visibility = conflict is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    internal static string? ShortcutConflict(string start, string stop, HotkeyRegistrationStatus? status, DateTime? hostStart)
+    {
+        if (hostStart is null || status is null || status.UpdatedUtc < hostStart.Value.AddSeconds(-1)) return null;
+        var unavailable = new List<string>(2);
+        if (status.LiveModeRegistered == false && string.Equals(start, status.LiveModeHotkey, StringComparison.OrdinalIgnoreCase)) unavailable.Add(start);
+        if (status.CancelLiveModeRegistered == false && string.Equals(stop, status.CancelLiveModeHotkey, StringComparison.OrdinalIgnoreCase)) unavailable.Add(stop);
+        return unavailable.Count == 0 ? null
+            : $"{string.Join(" and ", unavailable)}: unavailable to Cursivis. Use the Cursivis Live Mode tile to start or stop, or use the Live Mode button in Settings. To change a shortcut, choose Capture, then Connect.";
+    }
 
     protected override void OnClosed(EventArgs e)
     {
@@ -2623,6 +2672,8 @@ public partial class MainWindow : Window
 
     public void ShowForSettings()
     {
+        if (_guidePending && !GuideTab.IsSelected) SettingsTabs.SelectedItem = GuideTab;
+        else _ = RefreshLiveShortcutGuideAsync();
         Opacity = 1;
         ShowInTaskbar = false;
         WindowState = WindowState.Normal;
@@ -2655,10 +2706,42 @@ public partial class MainWindow : Window
 
         _ = Dispatcher.BeginInvoke(() =>
         {
+            if (GuideTab.IsSelected) return;
             AiBackendSection.BringIntoView();
             AiBackendCombo.BringIntoView();
             AiBackendCombo.Focus();
         }, DispatcherPriority.Input);
+    }
+
+    private async void SettingsTabs_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_isModeInitialized || e.OriginalSource != SettingsTabs) return;
+        if (GuideTab.IsSelected)
+        {
+            GuideGoShortcut.Text = $"Your Go shortcut: {_goTriggerShortcut}. For a Forward or gesture button without a plugin action, assign this keyboard shortcut in Options+.";
+            await RefreshLiveShortcutGuideAsync();
+            return;
+        }
+        if (!_guidePending || !IsVisible) return;
+        _guidePending = false;
+        try
+        {
+            if (await _settingsService.TryLoadSettingsAsync() is { } saved)
+                await _settingsService.SaveSettingsAsync(saved with { ShowSetupGuide = false });
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            LiveModeLog.Warning("Could not remember the setup guide dismissal.");
+        }
+    }
+
+    private void GuideOpenSettings_OnClick(object sender, RoutedEventArgs e) => GoToSetting(AiBackendCombo);
+    private void GuidePermissions_OnClick(object sender, RoutedEventArgs e) => GoToSetting(LiveModePermissionCombo);
+
+    private void GoToSetting(Control control)
+    {
+        SettingsTabs.SelectedIndex = 0;
+        Dispatcher.BeginInvoke(() => { control.BringIntoView(); control.Focus(); }, DispatcherPriority.Loaded);
     }
 
     private static string NormalizeAiProvider(string value)

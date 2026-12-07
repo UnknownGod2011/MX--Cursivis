@@ -2,6 +2,7 @@
 
 namespace Cursivis.Companion.LiveMode;
 
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Windows.Forms;
@@ -24,13 +25,36 @@ internal static class ClipboardHelper
         return result ?? "";
     }
 
+    internal static DataObject PrivateText(string text)
+    {
+        var data = new DataObject();
+        data.SetText(text, TextDataFormat.UnicodeText);
+        ExcludeFromHistory(data);
+        return data;
+    }
+
+    private static void ExcludeFromHistory(DataObject data)
+    {
+        foreach (var format in new[] { "ExcludeClipboardContentFromMonitorProcessing",
+                     "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard" })
+            data.SetData(format, false, new MemoryStream(new byte[sizeof(uint)]));
+    }
+
     public static bool SetText(string text)
     {
-        bool success = false;
-        var thread = new Thread(() => success = SetClipboardText(text));
+        var success = false;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                Clipboard.SetDataObject(PrivateText(text), true, 3, 40);
+                success = true;
+            }
+            catch (ExternalException) { }
+        });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join(3000);
+        thread.Join();
         return success;
     }
 
@@ -42,19 +66,18 @@ internal static class ClipboardHelper
             try
             {
                 var source = Clipboard.GetDataObject();
-                if (source == null)
-                    return;
                 var copy = new DataObject();
-                foreach (var format in source.GetFormats())
+                foreach (var format in source?.GetFormats(false) ?? [])
                 {
                     try
                     {
-                        var value = source.GetData(format);
+                        var value = source.GetData(format, false);
                         if (value != null)
                             copy.SetData(format, value);
                     }
                     catch { }
                 }
+                ExcludeFromHistory(copy);
                 snapshot = new Snapshot { Data = copy };
             }
             catch { }
@@ -103,33 +126,15 @@ internal static class ClipboardHelper
         finally { CloseClipboard(); }
     }
 
-    private static bool SetClipboardText(string text)
-    {
-        if (!OpenClipboard(IntPtr.Zero)) return false;
-        try
-        {
-            EmptyClipboard();
-            var bytes = (text.Length + 1) * 2;
-            var hGlobal = GlobalAlloc(0x0002, (UIntPtr)bytes);
-            if (hGlobal == IntPtr.Zero) return false;
-            var locked = GlobalLock(hGlobal);
-            if (locked == IntPtr.Zero) { GlobalFree(hGlobal); return false; }
-            Marshal.Copy(text.ToCharArray(), 0, locked, text.Length);
-            Marshal.WriteInt16(locked, text.Length * 2, 0);
-            GlobalUnlock(hGlobal);
-            if (SetClipboardData(13, hGlobal) == IntPtr.Zero) { GlobalFree(hGlobal); return false; }
-            return true;
-        }
-        finally { CloseClipboard(); }
-    }
+
 
     [DllImport("user32.dll")] private static extern bool OpenClipboard(IntPtr h);
     [DllImport("user32.dll")] private static extern bool CloseClipboard();
-    [DllImport("user32.dll")] private static extern bool EmptyClipboard();
+
     [DllImport("user32.dll")] private static extern IntPtr GetClipboardData(uint f);
-    [DllImport("user32.dll")] private static extern IntPtr SetClipboardData(uint f, IntPtr h);
-    [DllImport("kernel32.dll")] private static extern IntPtr GlobalAlloc(uint f, UIntPtr n);
+
+
     [DllImport("kernel32.dll")] private static extern IntPtr GlobalLock(IntPtr h);
     [DllImport("kernel32.dll")] private static extern bool GlobalUnlock(IntPtr h);
-    [DllImport("kernel32.dll")] private static extern IntPtr GlobalFree(IntPtr h);
+
 }

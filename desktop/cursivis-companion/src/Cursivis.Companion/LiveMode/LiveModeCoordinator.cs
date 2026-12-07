@@ -38,10 +38,11 @@ public sealed class LiveModeCoordinator : IDisposable
             _history,
             _learnedMappings,
             extensionAutomationClient,
-            openSettings);
+            openSettings, _memory);
         _conversation = new GeminiLiveConversationService(_notifications, _settings, _memory);
         _conversation.SetToolExecutor(ExecuteToolAsync);
-        _conversation.SetUserTranscriptObserver(ObserveUserTranscript);
+        _conversation.SetConsentHandlers(_automation.ObserveInput, _automation.EndModelTurn, _automation.ResetSession,
+            _automation.CancelApproval, _automation.MarkContextRead);
         _notifications.NotificationRaised += NotificationsOnNotificationRaised;
         LiveModeState.StatusChanged += LiveModeStateOnStatusChanged;
     }
@@ -256,10 +257,20 @@ public sealed class LiveModeCoordinator : IDisposable
         }
     }
 
-    private void ObserveUserTranscript(string text)
+
+
+    internal (string Id, string Description)? VisibleApproval() => _automation.VisibleApproval();
+
+    internal async Task ChooseInOverlayAsync(string id, bool allow)
     {
-        LiveModeLog.Info($"boundary=transcript.received chars={(text ?? string.Empty).Length}");
-        _automation.ObserveUserTranscript(text);
+        if (!_automation.ChooseInOverlay(id, allow)) return;
+        try { await _conversation.NotifyApprovalReadyAsync(); }
+        catch (OperationCanceledException) { }
+        catch (System.Net.WebSockets.WebSocketException)
+        {
+            _automation.ResetSession();
+            LiveModeState.SetUi(LiveModeVoicePhase.Error, "Live Mode disconnected", "Request the action again after reconnecting.");
+        }
     }
 
     private static string HumanizeTool(string toolName) => toolName switch

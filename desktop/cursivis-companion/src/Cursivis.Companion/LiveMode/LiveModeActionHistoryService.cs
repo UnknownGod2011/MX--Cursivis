@@ -43,6 +43,15 @@ public sealed class LiveModeActionHistoryService
             {
                 _entries.Clear();
                 _entries.AddRange(entries.OrderByDescending(e => e.Timestamp).Take(MaxEntries));
+                var migrated = false;
+                foreach (var entry in _entries)
+                {
+                    var safe = HistoryDetail(entry.Action, entry.Detail);
+                    if (safe == entry.Detail) continue;
+                    entry.Detail = safe;
+                    migrated = true;
+                }
+                if (migrated) SaveLocked();
             }
         }
         catch (Exception ex)
@@ -58,7 +67,7 @@ public sealed class LiveModeActionHistoryService
             _entries.Insert(0, new LiveModeActionEntry
             {
                 Action = action ?? "",
-                Detail = Shorten(CredentialRedactor.Redact(detail), 500),
+                Detail = HistoryDetail(action, detail),
                 Success = success,
                 ConfirmationRequired = confirmationRequired,
             });
@@ -105,6 +114,14 @@ public sealed class LiveModeActionHistoryService
         Success = entry.Success,
         ConfirmationRequired = entry.ConfirmationRequired,
     };
+
+    private static string HistoryDetail(string action, string detail)
+    {
+        // URLs and permission descriptions can also contain dictated draft text.
+        if (action is "type_text" or "replace_selected_text" or "copy_text" or "open_url"
+            or "permission_requested" or "confirmation_requested" or "confirmation_cancelled") return "";
+        return Shorten(CredentialRedactor.Redact(detail), 500);
+    }
 
     private static string Shorten(string value, int maxLength)
     {

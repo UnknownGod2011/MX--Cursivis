@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <Compile Include="..\..\..\..\shared\local-ipc\LocalIpc.cs" Link="Security\LocalIpc.cs" />
+    <Compile Include="..\..\..\..\shared\local-ipc\InstalledRuntime.cs" Link="Security\InstalledRuntime.cs" />
   </ItemGroup>
 
 </Project>
